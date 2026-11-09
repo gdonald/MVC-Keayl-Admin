@@ -48,6 +48,16 @@ is $deleted.status, 302, 'a batch action redirects to the index';
 is Post.all.count, 1, 'batch destroy removes the selected records';
 ok Post.where({ id => @posts[2].id }).first.defined, 'unselected records are kept';
 
+# batch destroy on a resource without the destroy action is forbidden
+MVC::Keayl::Admin.reset;
+setup-admin-db;
+register-posts-readonly;
+seed-posts({ title => 'One' }, { title => 'Two' });
+
+my $forbidden = batch('Destroy', Post.all.all.map(*.id));
+is $forbidden.status, 403, 'batch destroy without the destroy action is forbidden';
+is Post.all.count, 2, 'batch destroy without the destroy action keeps the records';
+
 # a custom batch action runs its block over the selected records
 MVC::Keayl::Admin.reset;
 setup-admin-db;

@@ -4,6 +4,8 @@ use MVC::Keayl::Admin::Authentication;
 use MVC::Keayl::Admin::Config;
 use MVC::Keayl::Admin::Generators;
 use MVC::Keayl::Admin::TestSupport;
+use MVC::Keayl::CLI;
+use JSON::Fast;
 
 class GeneratorSink {
   has Str $.text is rw = '';
@@ -28,6 +30,20 @@ sub base-routes(IO() $root) {
 sub base-application(IO() $root) {
   $root.add('config').mkdir;
   $root.add('config/application.raku').spurt("use MVC::Keayl::Application;\n\nmy \$app = MVC::Keayl::Application.new;\n\n\$app;\n");
+  $root.add('META6.json').spurt(to-json({ name => 'App', provides => {} }, :sorted-keys) ~ "\n");
+}
+
+sub provides(IO() $root --> Hash) {
+  from-json($root.add('META6.json').slurp)<provides>
+}
+
+sub mounted-routes(Str:D $routes --> Str) {
+  my $root = scratch('routes');
+  $root.add('config').mkdir;
+  $root.add('config/routes.raku').spurt($routes);
+
+  mount-engine($root.add('config/routes.raku'), out => GeneratorSink.new, err => GeneratorSink.new);
+  $root.add('config/routes.raku').slurp
 }
 
 sub installed(Str:D $label --> IO::Path) {
@@ -56,6 +72,8 @@ sub widget-model(IO() $root) {
     )
   }
   RAKU
+
+  add-provides($root, 'Widget', 'app/models/Widget.rakumod', out => GeneratorSink.new);
 }
 
 sub uncommented-authentication(Str:D $module --> Str) {
@@ -111,12 +129,12 @@ describe 'admin model generator', {
       expect(root.add('t/admin/post.rakutest').e && root.add('specs/admin/post-spec.raku').e).to.be-truthy;
     }
 
-    it 'puts the model directories on the search path of the generated test and spec', {
-      my $test-source = root.add('t/admin/post.rakutest').slurp;
-      my $spec-source = root.add('specs/admin/post-spec.raku').slurp;
+    it 'leaves use lib out of the generated test', {
+      expect(root.add('t/admin/post.rakutest').slurp.contains('use lib')).to.be-falsy;
+    }
 
-      expect($test-source.contains("use lib 'app/models'") && $test-source.contains("use lib 'app/models/concerns'")
-        && $spec-source.contains("use lib 'app/models'") && $spec-source.contains("use lib 'app/models/concerns'")).to.be-truthy;
+    it 'leaves use lib out of the generated spec', {
+      expect(root.add('specs/admin/post-spec.raku').slurp.contains('use lib')).to.be-falsy;
     }
 
     it 'runs the registrations in the generated test and spec', {
@@ -157,7 +175,7 @@ describe 'admin model generator', {
     context 'and the application is loaded', {
       before-each {
         MVC::Keayl::Admin.reset;
-        indir root, { EVALFILE 'config/application.raku' };
+        indir root, { load-application('config/application.raku') };
       }
 
       after-each {
@@ -225,6 +243,10 @@ describe 'admin install generator', {
       expect(root.add('config/routes.raku').slurp.contains('mount MVC::Keayl::Admin.endpoint')).to.be-truthy;
     }
 
+    it 'loads the engine in the routes below their last use line', {
+      expect(root.add('config/routes.raku').slurp.contains("use MVC::Keayl::Routing;\nuse MVC::Keayl::Admin;\n")).to.be-truthy;
+    }
+
     it 'writes a registrations module exporting register-admin', {
       expect(module-source.contains('sub register-admin is export')).to.be-truthy;
     }
@@ -241,8 +263,17 @@ describe 'admin install generator', {
       expect(application-source() ~~ /'use AdminRegistrations;' \s+ 'register-admin;' \s+ 'my $app'/).to.be-truthy;
     }
 
-    it 'puts app/admin on the search path of the application', {
-      expect(application-source.contains("use lib 'app/admin'")).to.be-truthy;
+    it 'adds no use lib line to the application', {
+      expect(application-source.contains('use lib')).to.be-falsy;
+    }
+
+    it 'adds the registrations module to the application provides', {
+      expect(provides(root)<AdminRegistrations>).to.be('app/admin/AdminRegistrations.rakumod');
+    }
+
+    it 'leaves use lib out of the generated install test and spec', {
+      expect(root.add('t/admin/install.rakutest').slurp.contains('use lib')
+        || root.add('specs/admin/install-spec.raku').slurp.contains('use lib')).to.be-falsy;
     }
 
     it 'writes no initializer files', {
@@ -281,8 +312,28 @@ describe 'admin install generator', {
       expect(root.add('config/routes.raku').slurp.comb('mount MVC::Keayl::Admin.endpoint').elems).to.be(1);
     }
 
+    it 'does not duplicate the engine use line in the routes', {
+      expect(root.add('config/routes.raku').slurp.comb('use MVC::Keayl::Admin;').elems).to.be(1);
+    }
+
     it 'does not duplicate the application wiring', {
       expect(root.add('config/application.raku').slurp.comb('register-admin;').elems).to.be(1);
+    }
+  }
+
+  context 'with a routes file that already loads the engine', {
+    let(:routes-source, { mounted-routes("use MVC::Keayl::Routing;\nuse MVC::Keayl::Admin;\n\nroutes \{\n\}\n") });
+
+    it 'keeps the existing use line as the only one', {
+      expect(routes-source.comb('use MVC::Keayl::Admin;').elems).to.be(1);
+    }
+  }
+
+  context 'with a routes file that has no use lines', {
+    let(:routes-source, { mounted-routes("routes \{\n\}\n") });
+
+    it 'puts the engine use line above the routes block', {
+      expect(routes-source.starts-with("use MVC::Keayl::Admin;\nroutes")).to.be-truthy;
     }
   }
 

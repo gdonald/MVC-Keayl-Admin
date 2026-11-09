@@ -5,6 +5,8 @@ use MVC::Keayl::Admin;
 use MVC::Keayl::Admin::Config;
 use MVC::Keayl::Admin::Generators;
 use MVC::Keayl::Admin::TestSupport;
+use MVC::Keayl::CLI;
+use JSON::Fast;
 
 class StringSink {
   has Str $.text is rw = '';
@@ -39,6 +41,12 @@ sub base-application(IO() $root) {
 
   $app;
   RAKU
+
+  $root.add('META6.json').spurt(to-json({ name => 'App', provides => {} }, :sorted-keys) ~ "\n");
+}
+
+sub provides(IO() $root --> Hash) {
+  from-json($root.add('META6.json').slurp)<provides>
 }
 
 sub installed(Str:D $label --> IO::Path) {
@@ -63,6 +71,8 @@ sub widget-model(IO() $root) {
     )
   }
   RAKU
+
+  add-provides($root, 'Widget', 'app/models/Widget.rakumod', out => StringSink.new);
 }
 
 sub uncommented-authentication(Str:D $module --> Str) {
@@ -98,13 +108,11 @@ setup-admin-db;
   ok $root.add('specs/admin/post-spec.raku').e, 'a parallel spec is generated';
 
   my $test-source = $root.add('t/admin/post.rakutest').slurp;
-  like $test-source, /"use lib 'app/models'"/,          'the generated test puts the models directory on the search path';
-  like $test-source, /"use lib 'app/models/concerns'"/, 'the generated test puts the model concerns directory on the search path';
+  unlike $test-source, /'use lib'/,                    'the generated test changes no repository chain';
   like $test-source, /'register-admin;'/,               'the generated test runs the registrations';
 
   my $spec-source = $root.add('specs/admin/post-spec.raku').slurp;
-  like $spec-source, /"use lib 'app/models'"/,          'the generated spec puts the models directory on the search path';
-  like $spec-source, /"use lib 'app/models/concerns'"/, 'the generated spec puts the model concerns directory on the search path';
+  unlike $spec-source, /'use lib'/,                    'the generated spec changes no repository chain';
   like $spec-source, /'register-admin;'/,               'the generated spec runs the registrations';
 }
 
@@ -134,7 +142,7 @@ setup-admin-db;
   like $source, /"field('notes', :as<text>)"/, 'a text column from the disk-loaded schema becomes a text field';
 
   MVC::Keayl::Admin.reset;
-  my $app = indir $root, { EVALFILE 'config/application.raku' };
+  my $app = indir $root, { load-application('config/application.raku') };
 
   ok $app.defined, 'the application loads';
   ok MVC::Keayl::Admin.registry.all.first(*.model-name eq 'Widget').defined,
@@ -184,7 +192,9 @@ setup-admin-db;
   is generate-admin-install(root => $root, out => StringSink.new, err => StringSink.new), 0,
     'the install generator succeeds';
 
-  like $root.add('config/routes.raku').slurp, /'mount MVC::Keayl::Admin.endpoint'/, 'the engine is mounted in the routes';
+  my $routes = $root.add('config/routes.raku').slurp;
+  like $routes, /'mount MVC::Keayl::Admin.endpoint'/, 'the engine is mounted in the routes';
+  like $routes, /'use MVC::Keayl::Routing;' \n 'use MVC::Keayl::Admin;' \n/, 'the routes load the engine below their last use line';
 
   my $module = $root.add('app/admin/AdminRegistrations.rakumod').slurp;
   like $module, /'sub register-admin is export'/, 'the registrations module exports register-admin';
@@ -195,7 +205,11 @@ setup-admin-db;
   my $application = $root.add('config/application.raku').slurp;
   like $application, /'use AdminRegistrations;' \s+ 'register-admin;' \s+ 'my $app'/,
     'the application runs register-admin before building the app';
-  like $application, /"use lib 'app/admin'"/, 'the application puts app/admin on the search path';
+  unlike $application, /'use lib'/, 'the application gets no use lib line';
+  is provides($root)<AdminRegistrations>, 'app/admin/AdminRegistrations.rakumod',
+    'the registrations module is added to the application provides';
+  unlike $root.add('t/admin/install.rakutest').slurp, /'use lib'/, 'the generated install test changes no repository chain';
+  unlike $root.add('specs/admin/install-spec.raku').slurp, /'use lib'/, 'the generated install spec changes no repository chain';
 
   nok $root.add('config/initializers').e, 'no initializer files are written';
 
@@ -237,6 +251,28 @@ setup-admin-db;
   like $err.text, /'no \'my $app\' line'/, 'the missing app line is reported';
 }
 
+# a routes file that already loads the engine gets no second use line
+{
+  my $root = scratch('routes-with-use');
+  $root.add('config').mkdir;
+  $root.add('config/routes.raku').spurt("use MVC::Keayl::Routing;\nuse MVC::Keayl::Admin;\n\nroutes \{\n\}\n");
+
+  mount-engine($root.add('config/routes.raku'), out => StringSink.new, err => StringSink.new);
+  is $root.add('config/routes.raku').slurp.comb('use MVC::Keayl::Admin;').elems, 1,
+    'the existing use line is kept as the only one';
+}
+
+# a routes file without use lines gets the engine use line first
+{
+  my $root = scratch('routes-without-use');
+  $root.add('config').mkdir;
+  $root.add('config/routes.raku').spurt("routes \{\n\}\n");
+
+  mount-engine($root.add('config/routes.raku'), out => StringSink.new, err => StringSink.new);
+  ok $root.add('config/routes.raku').slurp.starts-with("use MVC::Keayl::Admin;\nroutes"),
+    'the use line goes above the routes block';
+}
+
 # install does not duplicate the mount or the application wiring on a second run
 {
   my $root = scratch('idempotent');
@@ -248,6 +284,8 @@ setup-admin-db;
 
   is $root.add('config/routes.raku').slurp.comb(/'mount MVC::Keayl::Admin.endpoint'/).elems, 1,
     'a repeated install does not duplicate the mount';
+  is $root.add('config/routes.raku').slurp.comb('use MVC::Keayl::Admin;').elems, 1,
+    'a repeated install does not duplicate the engine use line';
   is $root.add('config/application.raku').slurp.comb('register-admin;').elems, 1,
     'a repeated install does not duplicate the application wiring';
 }

@@ -278,6 +278,7 @@ method authorize-action {
 
   return without $resource;
   return self.head(404) if self.params<parent_id>.defined && !self.nested-parent($resource).defined;
+  return self.forbidden unless $resource.allows-action(self.action-ability);
 
   return if MVC::Keayl::Admin::Authorization.allows(self.action-ability, admin => self.current-admin, :$resource);
 

@@ -12,6 +12,9 @@ All notable changes to MVC::Keayl::Admin are documented here.
   `use AdminRegistrations;` and `register-admin;` to `config/application.raku`.
   It no longer writes `config/initializers/admin.raku`,
   `config/initializers/admin_authentication.raku`, or `app/admin/dashboard.raku`.
+- `admin:install` adds `AdminRegistrations` to the application's `META6.json`
+  `provides`. The generated application lines, tests, and specs contain no
+  `use lib`.
 - `keayl-admin generate admin <Model>` adds its registration to
   `register-admin` instead of writing `app/admin/<model>.raku`, and exits
   non-zero when `admin:install` has not run.
@@ -20,6 +23,10 @@ All notable changes to MVC::Keayl::Admin are documented here.
 
 - The generated authentication stub passes `name` to
   `MVC::Keayl::Admin::Authentication::Basic`.
+- `admin:install` adds `use MVC::Keayl::Admin;` to `config/routes.raku`, so the
+  routes compile when loaded on their own.
+- A request for an action the resource's `actions` leaves out, including a
+  batch Destroy, answers 403.
 
 ## [0.9.2] - 2026-10-28
 

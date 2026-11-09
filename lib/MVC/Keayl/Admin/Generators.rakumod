@@ -1,5 +1,6 @@
 use v6.d;
 use MVC::Keayl::Admin::Inflection;
+use MVC::Keayl::CLI;
 
 unit module MVC::Keayl::Admin::Generators;
 
@@ -46,6 +47,11 @@ sub mount-engine(IO() $routes, :$out = $*OUT, :$err = $*ERR --> Bool) is export 
   }
 
   @lines.splice($index + 1, 0, q{  mount MVC::Keayl::Admin.endpoint, at => '/admin';});
+
+  unless @lines.first(* eq 'use MVC::Keayl::Admin;').defined {
+    my $last-use = @lines[^$index].first(:end, :k, *.starts-with('use '));
+    @lines.splice(($last-use // -1) + 1, 0, 'use MVC::Keayl::Admin;');
+  }
   $routes.spurt(@lines.join("\n") ~ "\n");
 
   $out.say("  route   $routes");
@@ -110,9 +116,6 @@ sub registration-source(Str:D $class, @columns --> Str) {
 sub registration-test(Str:D $class --> Str) {
   fill(Q:to/RAKU/, %( '__CLASS__' => $class ));
     use v6.d;
-    use lib 'app/admin';
-    use lib 'app/models';
-    use lib 'app/models/concerns';
     use Test;
 
     use MVC::Keayl::Admin;
@@ -132,9 +135,6 @@ sub registration-test(Str:D $class --> Str) {
 
 sub registration-spec(Str:D $class --> Str) {
   fill(Q:to/RAKU/, %( '__CLASS__' => $class ));
-    use lib 'app/admin';
-    use lib 'app/models';
-    use lib 'app/models/concerns';
     use BDD::Behave;
     use MVC::Keayl::Admin;
     use AdminRegistrations;
@@ -199,7 +199,6 @@ sub wire-application(IO() $application, :$out = $*OUT, :$err = $*ERR --> Bool) i
   }
 
   @lines.splice($index, 0,
-    q{use lib 'app/admin', 'app/models', 'app/models/concerns';},
     'use AdminRegistrations;',
     '',
     'register-admin;',
@@ -254,6 +253,8 @@ sub generate-admin-install(IO() :$root = '.'.IO, :$out = $*OUT, :$err = $*ERR --
 
   wire-application($root.add('config/application.raku'), :$out, :$err);
 
+  add-provides($root, 'AdminRegistrations', REGISTRATIONS, :$out);
+
   emit-file($root.add(REGISTRATIONS), Q:to/RAKU/, :$out);
     use MVC::Keayl::Admin;
     use MVC::Keayl::Admin::DSL;
@@ -285,9 +286,6 @@ sub generate-admin-install(IO() :$root = '.'.IO, :$out = $*OUT, :$err = $*ERR --
 
   emit-file($root.add('t/admin/install.rakutest'), Q:to/RAKU/, :$out);
     use v6.d;
-    use lib 'app/admin';
-    use lib 'app/models';
-    use lib 'app/models/concerns';
     use Test;
 
     use MVC::Keayl::Admin;
@@ -310,9 +308,6 @@ sub generate-admin-install(IO() :$root = '.'.IO, :$out = $*OUT, :$err = $*ERR --
     RAKU
 
   emit-file($root.add('specs/admin/install-spec.raku'), Q:to/RAKU/, :$out);
-    use lib 'app/admin';
-    use lib 'app/models';
-    use lib 'app/models/concerns';
     use BDD::Behave;
     use MVC::Keayl::Admin;
     use MVC::Keayl::Admin::Config;

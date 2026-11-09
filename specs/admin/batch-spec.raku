@@ -67,6 +67,26 @@ describe 'MVC::Keayl::Admin batch destroy', {
   }
 }
 
+describe 'MVC::Keayl::Admin batch destroy on a resource without the destroy action', {
+  before-each {
+    MVC::Keayl::Admin.reset;
+    setup-admin-db;
+    register-posts-readonly;
+    seed-posts({ title => 'One' }, { title => 'Two' });
+  }
+
+  let(:response, { batch('Destroy', Post.all.all.map(*.id)) });
+
+  it 'answers forbidden', {
+    expect(response.status).to.be(403);
+  }
+
+  it 'keeps the selected records', {
+    response;
+    expect(Post.all.count).to.be(2);
+  }
+}
+
 describe 'MVC::Keayl::Admin custom batch action', {
   before-each {
     MVC::Keayl::Admin.reset;
