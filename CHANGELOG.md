@@ -2,7 +2,7 @@
 
 All notable changes to MVC::Keayl::Admin are documented here.
 
-## [Unreleased]
+## [0.9.3] - 2026-12-07
 
 ### Changed
 
